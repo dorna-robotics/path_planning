@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from urchin import URDF
 import numpy as np
 import fcl
@@ -5,6 +7,13 @@ import time
 
 import dorna2.pose as dp
 from . import node
+
+@lru_cache(maxsize=None)
+def load_urdf(urdf_file):
+    """The robot's description, read from disk once: the planner is rebuilt
+    for every query and only ever reads it."""
+    return URDF.load(urdf_file)
+
 
 class urdf_robot:
 
@@ -29,7 +38,7 @@ class urdf_robot:
             return T
 
     def __init__(self, urdf_file, joint_values={}, parent = None):
-        self.robot = URDF.load(urdf_file)
+        self.robot = load_urdf(urdf_file)
         self.all_objs = []
         self.link_nodes = {}
         self.link_names = []

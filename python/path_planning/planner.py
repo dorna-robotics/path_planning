@@ -114,14 +114,12 @@ class Planner:
 		self.robot = urdf.urdf_robot(urdf_path, {}, self.root_node)
 
 		self.all_visuals = [] #for visualization
-		self.all_objects = [] #to create bvh
 		self.dynamic_objects = [] #to update bvh
 
 		self.scene_map = {}
 		#placing scene objects
 		for obj in self.scene:
 			self.root_node.collisions.append(obj)
-			self.all_objects.append(obj.fcl_object)
 			self.all_visuals.append(obj)
 			self.scene_map[id(obj.fcl_shape)] = obj
 
@@ -155,12 +153,17 @@ class Planner:
 		#registering robot objects
 		for obj in self.robot.all_objs:
 			self.dynamic_objects.append(obj)
-			self.all_objects.append(obj.fcl_object)
 			self.all_visuals.append(obj)
 			
-		self.manager = fcl.DynamicAABBTreeCollisionManager()
-		self.manager.registerObjects(self.all_objects)  # list of all your CollisionObjects
-		self.manager.setup()  # Builds the BVH tree
+		# The robot (with what it carries) and the scene apart: the robot is
+		# asked against itself, and against the scene. Scene against scene is
+		# never a question, and on a full bench it is almost every pair.
+		self.robot_manager = fcl.DynamicAABBTreeCollisionManager()
+		self.robot_manager.registerObjects([obj.fcl_object for obj in self.dynamic_objects])
+		self.robot_manager.setup()  # Builds the BVH tree
+		self.scene_manager = fcl.DynamicAABBTreeCollisionManager()
+		self.scene_manager.registerObjects([obj.fcl_object for obj in self.scene])
+		self.scene_manager.setup()
 
 		self.base_in_world_mat = pose.xyzabc_to_T(self.base_in_world_m)
 		self.frame_in_world_inv = np.linalg.inv(pose.xyzabc_to_T(self.frame_in_world_m))
@@ -263,7 +266,7 @@ class Planner:
 		
 		#update dynamics
 		for do in self.dynamic_objects:
-			self.manager.update(do.fcl_object)
+			self.robot_manager.update(do.fcl_object)
 
 		cdata = fcl.CollisionData()
 
@@ -271,7 +274,9 @@ class Planner:
 			fcl.collide(o1, o2, cdata.request, cdata.result)
 			return False
 
-		self.manager.collide(cdata, my_collect_all_callback)#fcl.defaultCollisionCallback)
+		self.robot_manager.collide(cdata, my_collect_all_callback)#fcl.defaultCollisionCallback)
+		if not internal and self.scene:
+			self.robot_manager.collide(self.scene_manager, cdata, my_collect_all_callback)
 
 		tmp_res = None
 
@@ -295,15 +300,6 @@ class Planner:
 				num_parents = num_parents + 1
 
 
-
-			#this collision has nothing to do with robot
-			if num_parents == 0:
-				continue 
-
-			#this is external collision, good to go if internal = false
-			if num_parents == 1:
-				if  internal:
-					continue
 
 			#this is internal collision, needs to be filtered
 			if num_parents == 2:
